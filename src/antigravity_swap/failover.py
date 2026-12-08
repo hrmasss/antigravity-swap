@@ -19,7 +19,7 @@ from typing import TextIO
 from antigravity_swap import agy
 from antigravity_swap.credentials import FileBackend
 from antigravity_swap.manager import Manager, SwitchError, with_registry
-from antigravity_swap.store import Registry, capture
+from antigravity_swap.store import Account, Registry, capture
 
 PROMPT_FLAGS = ("-p", "--print", "--prompt")
 EXHAUSTED_EXIT = 3
@@ -175,7 +175,7 @@ def run_exec(mgr: Manager, agy_args: list[str], target: str | None = None, strat
     while True:
         tried.add(acct.slot)
         if mgr.isolates:
-            gdir = agy.prepare_session(acct.slot, default_gdir=mgr.gdir)
+            gdir = agy.prepare_session(acct, default_gdir=mgr.gdir)
         else:
             gdir = mgr.gdir
             try:
@@ -196,9 +196,9 @@ def run_exec(mgr: Manager, agy_args: list[str], target: str | None = None, strat
             acct = nxt
             continue
         if not mgr.isolates:
-            capture(acct.slot, mgr.current_login())
+            capture(acct, mgr.current_login())
         else:
-            capture(acct.slot, FileBackend(gdir).read())
+            capture(acct, FileBackend(gdir).read())
 
         run_args = args
         if conv_id:
@@ -212,9 +212,9 @@ def run_exec(mgr: Manager, agy_args: list[str], target: str | None = None, strat
         try:
             rc, stdout, stderr, streamed = _run(cmd0 + agy.dir_args(gdir) + run_args, p["mode"], err, out)
         except KeyboardInterrupt:
-            _capture_dir(mgr, acct.slot, gdir)
+            _capture_dir(mgr, acct, gdir)
             return 130
-        _capture_dir(mgr, acct.slot, gdir)
+        _capture_dir(mgr, acct, gdir)
         result = last_json(stdout)
         conv_id = (result or {}).get("conversation_id") or streamed or agy.newest_conversation(gdir, started) or conv_id
         status = (result or {}).get("status")
@@ -250,13 +250,13 @@ def run_exec(mgr: Manager, agy_args: list[str], target: str | None = None, strat
         acct = nxt
 
 
-def _capture_dir(mgr: Manager, slot: int, gdir: Path) -> None:
+def _capture_dir(mgr: Manager, acct: Account, gdir: Path) -> None:
+    """Keep the renewed login a session left behind, if it is still ``acct``'s."""
     try:
         cred = mgr.current_login() if not mgr.isolates else FileBackend(gdir).read()
     except Exception:
         return
-    if cred is not None:
-        capture(slot, cred)
+    capture(acct, cred)
 
 
 def _flag(slot: int, limited: tuple[float, str] | None = None, quarantine: str | None = None) -> None:

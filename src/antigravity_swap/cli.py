@@ -269,7 +269,7 @@ def cmd_run(mgr, args, passthrough):
         return _run_plain(mgr, passthrough)
     with locked():
         mgr._freshest(target)
-        sdir = agy.prepare_session(target.slot, share_history=args.share_history, default_gdir=mgr.gdir)
+        sdir = agy.prepare_session(target, share_history=args.share_history, default_gdir=mgr.gdir)
     rc = _spawn(mgr.agy_cmd() + agy.dir_args(sdir) + passthrough)
     try:
         cred = FileBackend(sdir).read()
@@ -278,7 +278,7 @@ def cmd_run(mgr, args, passthrough):
     if cred is not None:
         if cred.identity().matches(target.email, target.sub):
             with locked():
-                capture(target.slot, cred)
+                capture(target, cred)
         else:
             print(f"aswap: the session signed in as {cred.identity().email}, not account {target.slot}; "
                   f"not saved. Use: aswap add --from-dir {sdir}", file=sys.stderr)
@@ -433,7 +433,7 @@ def cmd_export(mgr, args):
     accts = [reg.resolve(args.account)] if args.account else reg.ordered()
     out = {"schemaVersion": SCHEMA, "tool": "antigravity-swap", "exportedAt": time.time(), "accounts": []}
     for a in accts:
-        cred = load_cred(a.slot)
+        cred = load_cred(a)
         if cred is None:
             continue
         out["accounts"].append({"slot": a.slot, "email": a.email, "sub": a.sub, "alias": a.alias,

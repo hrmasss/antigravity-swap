@@ -73,7 +73,7 @@ class Manager:
             return None
         acct = reg.find_identity(cred.identity())
         if acct:
-            capture(acct.slot, cred)
+            capture(acct, cred)
         return acct
 
     # -- add --------------------------------------------------------------------------
@@ -156,13 +156,13 @@ class Manager:
                     raise SwitchError(f"account {target.slot} login does not work ({check.message}); "
                                       f"switched back. It is quarantined until you re-add it.")
                 if check.ok:
-                    capture(target.slot, self.current_login())
+                    capture(target, self.current_login())
         record_switch(target.slot)
         return SwitchResult(True, prev, target, "switched", verified)
 
     def _freshest(self, acct: Account) -> Credential | None:
         """The stored login, or the session directory's copy if agy renewed it there."""
-        stored = load_cred(acct.slot)
+        stored = load_cred(acct)
         if self.isolates:
             sess = FileBackend(paths.session_dir(acct.slot))
             if sess.path.exists():
@@ -221,8 +221,9 @@ class Manager:
                 status = "token_expired" if e.kind == "auth" else "unavailable"
                 err = e.kind
                 break
+        # With no login of its own, an older reading may be another account's numbers.
         new = {"status": status, "error": err, "checked_at": time.time(),
-               "reading": reading or rec.get("reading")}
+               "reading": None if status == "no_login" else reading or rec.get("reading")}
         write_json(usage_path(acct.slot), new, private=True)
         return new
 
@@ -230,34 +231,34 @@ class Manager:
         if is_active:
             cred = self.current_login()
             if cred is not None:
-                capture(acct.slot, cred)
+                capture(acct, cred)
                 return cred, False
         return self._freshest(acct), False
 
     def _renew(self, reg: Registry, acct: Account, is_active: bool):
         """Renew one account's access token with ``agy models``. Returns (cred, renewed, failure)."""
         if not self.settings.get("usage.renew"):
-            return load_cred(acct.slot), True, ("token_expired", "renew disabled")
+            return load_cred(acct), True, ("token_expired", "renew disabled")
         try:
             cmd = self.agy_cmd()
         except agy.AgyNotFound:
-            return load_cred(acct.slot), True, ("token_expired", "agy not found")
+            return load_cred(acct), True, ("token_expired", "agy not found")
         if is_active:
             check = agy.check_login(cmd, self.gdir)
             cred = self.current_login()
             if cred is not None:
-                capture(acct.slot, cred)
+                capture(acct, cred)
         elif self.isolates:
-            sdir = agy.prepare_session(acct.slot, default_gdir=self.gdir)
+            sdir = agy.prepare_session(acct, default_gdir=self.gdir)
             check = agy.check_login(cmd, sdir)
             cred = FileBackend(sdir).read()
-            capture(acct.slot, cred)
+            capture(acct, cred)
         elif self.settings.get("usage.renew_inactive"):
             check, cred = self._renew_by_swap(cmd, acct)
             if check is None:
-                return load_cred(acct.slot), True, ("no_login", "no stored login")
+                return load_cred(acct), True, ("no_login", "no stored login")
         else:
-            return load_cred(acct.slot), True, ("token_expired", "only the active login renews on this platform")
+            return load_cred(acct), True, ("token_expired", "only the active login renews on this platform")
         if not check.ok:
             if check.kind in ("signin", "verify"):
                 acct.quarantined = True
@@ -275,7 +276,7 @@ class Manager:
         running session that happens to write its own token meanwhile is never saved
         into the wrong slot.
         """
-        stored = load_cred(acct.slot)
+        stored = load_cred(acct)
         if stored is None:
             return None, None
         before = self.current_login()
@@ -289,7 +290,7 @@ class Manager:
             if before is not None:
                 self.backend.write(before)
         if after is not None and after.identity().matches(acct.email, acct.sub):
-            capture(acct.slot, after)
+            capture(acct, after)
             return check, after
         return check, stored
 

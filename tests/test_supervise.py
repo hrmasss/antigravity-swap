@@ -89,7 +89,7 @@ def test_session_dir_inherits_finished_onboarding(env):
     src = env.gdir / "antigravity-cli" / "cache" / "onboarding.json"
     src.parent.mkdir(parents=True)
     src.write_text(json.dumps({"consumerOnboardingComplete": True, "onboardingComplete": True}))
-    sdir = agy.prepare_session(1, default_gdir=env.gdir)
+    sdir = agy.prepare_session(Registry.load().get(1), default_gdir=env.gdir)
     got = json.loads((sdir / "antigravity-cli" / "cache" / "onboarding.json").read_text())
     assert got["onboardingComplete"] is True
 

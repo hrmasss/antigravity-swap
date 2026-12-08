@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from antigravity_swap import paths
-from antigravity_swap.credentials import FileBackend
-from antigravity_swap.store import load_cred
+from antigravity_swap.credentials import CredentialError, FileBackend
+from antigravity_swap.store import Account, load_cred, owns
 
 QUOTA_RE = re.compile(r"RESOURCE_EXHAUSTED|Individual quota reached|\bcode 429\b", re.I)
 RESET_RE = re.compile(r"Resets in\s+((?:\d+h)?\s*(?:\d+m)?\s*(?:\d+(?:\.\d+)?s)?)", re.I)
@@ -102,22 +102,26 @@ def parse_reset(text: str) -> float | None:
 # --- session directories ---------------------------------------------------------------
 
 
-def prepare_session(slot: int, share_history: bool = False, default_gdir: Path | None = None) -> Path:
-    """Make ``sessions/<slot>`` a ready agy directory for that account and return it."""
+def prepare_session(acct: Account, share_history: bool = False, default_gdir: Path | None = None) -> Path:
+    """Make ``sessions/<slot>`` a ready agy directory for that account and return it.
+
+    The directory never keeps another account's login: with no login of its own, the
+    account's session starts signed out instead."""
     default_gdir = default_gdir or paths.gemini_dir()
-    sdir = paths.session_dir(slot)
+    sdir = paths.session_dir(acct.slot)
     scli = paths.cli_dir(sdir)
     scli.mkdir(parents=True, exist_ok=True)
 
-    stored = load_cred(slot)
+    stored = load_cred(acct)
     fb = FileBackend(sdir)
-    current = fb.read() if fb.path.exists() else None
-    if stored is not None and (
-        current is None
-        or not current.identity().matches(stored.identity().email, stored.identity().sub)
-        or stored.newer_than(current)
-    ):
+    try:
+        current = fb.read() if fb.path.exists() else None
+    except CredentialError:
+        current = None
+    if stored is not None and (current is None or not owns(acct, current) or stored.newer_than(current)):
         fb.write(stored)
+    elif stored is None and fb.path.exists() and not owns(acct, current):
+        fb.path.unlink()
 
     dcli = paths.cli_dir(default_gdir)
     if (dcli / "settings.json").is_file():
