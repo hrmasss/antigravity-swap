@@ -175,7 +175,7 @@ def run_interactive(mgr: Manager, agy_args: list[str], target: str | None = None
         if mgr.isolates:
             on_default = default_acct is not None and acct.slot == default_acct.slot and not share_history
             gdir = mgr.gdir if on_default else agy.prepare_session(
-                acct.slot, share_history=share_history, default_gdir=mgr.gdir)
+                acct, share_history=share_history, default_gdir=mgr.gdir)
         else:
             slot = acct.slot
             res = with_registry(lambda reg: mgr.switch(reg, reg.get(slot), verify=False))
@@ -221,7 +221,7 @@ def run_interactive(mgr: Manager, agy_args: list[str], target: str | None = None
         finally:
             signal.signal(signal.SIGINT, prev_int)
             watch.done.set()
-        _capture_dir(mgr, acct.slot, gdir)
+        _capture_dir(mgr, acct, gdir)
         conv = watch.conv or agy.newest_conversation(gdir, started) or conv
         if not user_log:
             try:

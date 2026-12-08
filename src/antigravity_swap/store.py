@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import time
 from dataclasses import asdict, dataclass, field
@@ -111,9 +112,13 @@ class Registry:
     # -- mutation ---------------------------------------------------------------------
 
     def remove(self, slot: int) -> None:
+        gone = self.get(slot)
         self.accounts = [a for a in self.accounts if a.slot != slot]
         self.mappings = {k: v for k, v in self.mappings.items() if v != slot}
-        for p in (cred_path(slot), usage_path(slot)):
+        kept = account_cred_path(gone) if gone is not None else None
+        for p in (cred_path(slot), usage_path(slot), kept):
+            if p is None:
+                continue
             try:
                 p.unlink()
             except OSError:
@@ -125,34 +130,76 @@ def cred_path(slot: int) -> Path:
     return paths.credentials_dir() / f"{slot}.json"
 
 
+def account_cred_path(who: Account | Identity) -> Path | None:
+    """A second copy of each login, filed under the account it belongs to.
+
+    Slot files are written by every aswap process, including ones still running older code
+    that saved whatever login a session directory held. This copy is written only under the
+    login's own identity, so it is what a slot falls back to when its file names someone else.
+    """
+    key = (who.email or who.sub or "").strip().lower()
+    if not key:
+        return None
+    return paths.credentials_dir() / "by-account" / (re.sub(r"[^a-z0-9@._+-]", "_", key) + ".json")
+
+
 def usage_path(slot: int) -> Path:
     return paths.usage_dir() / f"{slot}.json"
 
 
-def load_cred(slot: int) -> Credential | None:
+def _read(path: Path | None) -> Credential | None:
+    if path is None:
+        return None
     try:
-        return Credential(cred_path(slot).read_text(encoding="utf-8"))
-    except OSError:
+        return Credential(path.read_text(encoding="utf-8"))
+    except (OSError, CredentialError):
         return None
-    except CredentialError:
-        return None
+
+
+def owns(acct: Account, cred: Credential | None) -> bool:
+    """True if ``cred`` is ``acct``'s own login."""
+    return cred is not None and cred.identity().matches(acct.email, acct.sub)
+
+
+def load_cred(acct: Account) -> Credential | None:
+    """``acct``'s stored login, or None. Never another account's login.
+
+    If the slot file holds someone else's login, the per-account copy replaces it."""
+    cred = _read(cred_path(acct.slot))
+    if owns(acct, cred):
+        return cred
+    kept = _read(account_cred_path(acct))
+    if owns(acct, kept):
+        write_atomic(cred_path(acct.slot), kept.raw, private=True)
+        return kept
+    return None
 
 
 def save_cred(slot: int, cred: Credential) -> None:
+    """Callers check that ``cred`` is the slot's account (``add`` and ``import`` match by identity)."""
     paths.credentials_dir().mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
         os.chmod(paths.credentials_dir(), 0o700)
     write_atomic(cred_path(slot), cred.raw, private=True)
+    kept = account_cred_path(cred.identity())
+    if kept is not None:
+        write_atomic(kept, cred.raw, private=True)
+        if os.name != "nt":
+            os.chmod(kept.parent, 0o700)
 
 
-def capture(slot: int, cred: Credential | None) -> bool:
-    """Store ``cred`` for ``slot`` if it is fresher than what is stored. Returns True if saved."""
-    if cred is None:
+def capture(acct: Account, cred: Credential | None) -> bool:
+    """Store ``cred`` for ``acct`` if it is ``acct``'s login and fresher than what is stored.
+
+    A session directory can hold another account's login: several sessions share the
+    default directory and each writes its renewed token there. That login is refused.
+    Returns True if saved."""
+    if not owns(acct, cred):
         return False
-    stored = load_cred(slot)
+    stored = load_cred(acct)
     if stored is not None and stored.raw == cred.raw:
         return False
     if stored is None or cred.newer_than(stored):
-        save_cred(slot, cred)
+        save_cred(acct.slot, cred)
         return True
     return False

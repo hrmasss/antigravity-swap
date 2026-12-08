@@ -99,7 +99,7 @@ def test_add_updates_instead_of_duplicating(env):
     acct, what = mgr.add(reg)
     assert (acct.slot, what) == (1, "updated")
     assert len(reg.accounts) == 2
-    assert load_cred(1).access_token == "new-token"
+    assert load_cred(Registry.load().get(1)).access_token == "new-token"
 
 
 
@@ -112,7 +112,7 @@ def test_add_reads_email_only_login(env):
     env.backend.write(Credential(json.dumps(data)))
     acct, what = mgr.add(reg)
     assert (acct.slot, what) == (1, "updated")
-    assert load_cred(1).access_token == "new-format"
+    assert load_cred(Registry.load().get(1)).access_token == "new-format"
     data["id_token_email"] = "c@example.com"
     env.backend.write(Credential(json.dumps(data)))
     acct, what = mgr.add(reg)
@@ -141,8 +141,8 @@ def test_switch_writes_login_and_captures_previous(env):
     res = mgr.switch(reg, reg.get(1))
     assert res.switched and res.verified
     assert env.backend.read().identity().email == "a@example.com"
-    assert load_cred(2).access_token == "b-renewed"  # captured back before leaving
-    assert load_cred(1).access_token == "renewed-a@example.com"  # agy models renewed it
+    assert load_cred(Registry.load().get(2)).access_token == "b-renewed"  # captured back before leaving
+    assert load_cred(Registry.load().get(1)).access_token == "renewed-a@example.com"  # agy models renewed it
 
 
 def test_switch_to_active_is_noop(env):
@@ -267,7 +267,7 @@ def test_renew_inactive_by_swap_on_global_login(env, monkeypatch):
     rec = mgr.refresh_usage(reg, reg.get(2), force=True, active=reg.get(1))
     assert rec["status"] == "ok"
     assert seen == ["renewed-b@x.io"]
-    assert load_cred(2).access_token == "renewed-b@x.io"
+    assert load_cred(Registry.load().get(2)).access_token == "renewed-b@x.io"
     assert env.backend.read().identity().email == "a@x.io"  # default login is back
 
 
