@@ -10,7 +10,8 @@ agy 1.4.9 and later write ``"id_token_email": "<email>"`` in place of the JWT, s
 
 Where the blob lives depends on the platform:
 
-* Linux without a desktop keyring: a 0600 file, ``<gemini_dir>/antigravity-cli/antigravity-oauth-token``.
+* Linux without a desktop keyring: a 0600 file, ``<gemini_dir>/antigravity-cli/antigravity-oauth-token``
+  (or ``antigravity-oauth-token-unified`` on agy 1.6.1+).
   ``agy --gemini_dir=<dir>`` reads the file in that directory, so several accounts can run
   side by side. This is the only backend that isolates sessions.
 * Windows: Credential Manager, generic credential ``gemini:antigravity``. It is global:
@@ -31,7 +32,13 @@ from datetime import datetime
 from pathlib import Path
 
 from antigravity_swap.fsutil import write_atomic
-from antigravity_swap.paths import IS_MACOS, IS_WINDOWS, token_file
+from antigravity_swap.paths import (
+    IS_MACOS,
+    IS_WINDOWS,
+    UNIFIED_TOKEN_FILENAME,
+    cli_dir,
+    token_file,
+)
 
 KEYRING_SERVICE = "gemini"
 KEYRING_USER = "antigravity"
@@ -152,7 +159,10 @@ class FileBackend(Backend):
 
     def __init__(self, gdir: Path):
         self.gdir = gdir
-        self.path = token_file(gdir)
+
+    @property
+    def path(self) -> Path:
+        return token_file(self.gdir)
 
     def read(self) -> Credential | None:
         try:
@@ -162,7 +172,10 @@ class FileBackend(Backend):
         return Credential(raw)
 
     def write(self, cred: Credential) -> None:
-        write_atomic(self.path, cred.raw, private=True)
+        target = self.path
+        if not target.exists() and cred.data.get("unified"):
+            target = cli_dir(self.gdir) / UNIFIED_TOKEN_FILENAME
+        write_atomic(target, cred.raw, private=True)
 
 
 class WindowsBackend(Backend):

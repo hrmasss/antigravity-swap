@@ -36,8 +36,17 @@ def cli_dir(gdir: Path) -> Path:
     return gdir / "antigravity-cli"
 
 
+TOKEN_FILENAME = "antigravity-oauth-token"
+UNIFIED_TOKEN_FILENAME = "antigravity-oauth-token-unified"
+
+
 def token_file(gdir: Path) -> Path:
-    return cli_dir(gdir) / "antigravity-oauth-token"
+    """Path to agy's OAuth token file (prefers ``-unified`` from agy 1.6.1+ when present)."""
+    base = cli_dir(gdir)
+    unified = base / UNIFIED_TOKEN_FILENAME
+    if unified.exists():
+        return unified
+    return base / TOKEN_FILENAME
 
 
 def accounts_file() -> Path:
