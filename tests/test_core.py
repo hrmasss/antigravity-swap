@@ -118,6 +118,47 @@ def test_add_reads_email_only_login(env):
     acct, what = mgr.add(reg)
     assert (acct.slot, acct.email, acct.sub, what) == (2, "c@example.com", None, "added")
 
+
+def test_file_backend_supports_unified_and_legacy_token_files(tmp_path):
+    from antigravity_swap.credentials import FileBackend
+    from antigravity_swap.paths import TOKEN_FILENAME, UNIFIED_TOKEN_FILENAME, cli_dir, token_file
+
+    gdir = tmp_path / "gemini"
+    cdir = cli_dir(gdir)
+    cdir.mkdir(parents=True)
+    fb = FileBackend(gdir)
+
+    # Empty dir defaults to legacy filename
+    assert token_file(gdir) == cdir / TOKEN_FILENAME
+    assert fb.read() is None
+
+    # Legacy credential writes to legacy filename
+    legacy_cred = make_cred("old@example.com", access="old-tok")
+    fb.write(legacy_cred)
+    assert (cdir / TOKEN_FILENAME).exists()
+    assert not (cdir / UNIFIED_TOKEN_FILENAME).exists()
+    assert fb.read().access_token == "old-tok"
+
+    # Unified token file takes precedence when present (even alongside stale legacy)
+    unified_data = json.loads(make_cred("new@example.com", access="new-tok").raw)
+    del unified_data["id_token"]
+    unified_data["id_token_email"] = "new@example.com"
+    unified_data["unified"] = True
+    unified_path = cdir / UNIFIED_TOKEN_FILENAME
+    unified_path.write_text(json.dumps(unified_data), encoding="utf-8")
+    assert token_file(gdir) == unified_path
+    assert fb.path == unified_path
+    assert fb.read().access_token == "new-tok"
+    assert fb.read().identity().email == "new@example.com"
+
+    # Fresh dir with a unified credential writes to unified filename
+    fresh = tmp_path / "fresh"
+    fb_fresh = FileBackend(fresh)
+    fb_fresh.write(Credential(json.dumps(unified_data)))
+    assert (cli_dir(fresh) / UNIFIED_TOKEN_FILENAME).exists()
+    assert not (cli_dir(fresh) / TOKEN_FILENAME).exists()
+    assert fb_fresh.read().access_token == "new-tok"
+
 def test_resolve(env):
     mgr, reg = add_accounts(env, "a@example.com", "b@example.com")
     reg.accounts[1].alias = "work"
