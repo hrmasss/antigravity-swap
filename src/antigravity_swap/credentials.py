@@ -15,8 +15,9 @@ Where the blob lives depends on the platform:
   side by side. This is the only backend that isolates sessions.
 * Windows: Credential Manager, generic credential ``gemini:antigravity``. It is global:
   ``--gemini_dir`` does not change which login agy uses.
-* macOS and desktop Linux: the system keyring (service ``gemini``, user ``antigravity``).
-  Also global. These two are experimental.
+* macOS: Keychain service ``gemini``, account ``antigravity-unified`` or legacy
+  ``antigravity``. Desktop Linux uses the legacy system keyring item. Both are global
+  and experimental.
 """
 
 from __future__ import annotations
@@ -234,6 +235,8 @@ class WindowsBackend(Backend):
 
 
 GO_KEYRING_PREFIX = "go-keyring-base64:"
+UNIFIED_KEYRING_USER = "antigravity-unified"
+SECURITY_ITEM_NOT_FOUND = 44
 
 
 class MacKeychainBackend(Backend):
@@ -241,26 +244,40 @@ class MacKeychainBackend(Backend):
 
     name = "keychain"
 
+    def _find(self) -> tuple[str, str] | None:
+        for user in (UNIFIED_KEYRING_USER, KEYRING_USER):
+            r = subprocess.run(
+                ["security", "find-generic-password", "-s", KEYRING_SERVICE, "-a", user, "-w"],
+                capture_output=True, text=True,
+            )
+            if r.returncode == SECURITY_ITEM_NOT_FOUND:
+                continue
+            if r.returncode != 0:
+                raise CredentialError(f"security find-generic-password failed (exit {r.returncode})")
+            if not r.stdout.strip():
+                raise CredentialError("security find-generic-password returned an empty password")
+            return user, r.stdout.strip()
+        return None
+
     def read(self) -> Credential | None:
-        r = subprocess.run(
-            ["security", "find-generic-password", "-s", KEYRING_SERVICE, "-a", KEYRING_USER, "-w"],
-            capture_output=True, text=True,
-        )
-        if r.returncode != 0 or not r.stdout.strip():
+        found = self._find()
+        if found is None:
             return None
-        val = r.stdout.strip()
+        _, val = found
         if val.startswith(GO_KEYRING_PREFIX):
             val = base64.b64decode(val[len(GO_KEYRING_PREFIX):]).decode("utf-8")
         return Credential(val)
 
     def write(self, cred: Credential) -> None:
+        found = self._find()
+        user = found[0] if found else (UNIFIED_KEYRING_USER if cred.data.get("unified") else KEYRING_USER)
         enc = GO_KEYRING_PREFIX + base64.b64encode(cred.raw.encode("utf-8")).decode()
         r = subprocess.run(
-            ["security", "add-generic-password", "-U", "-s", KEYRING_SERVICE, "-a", KEYRING_USER, "-w", enc],
+            ["security", "add-generic-password", "-U", "-s", KEYRING_SERVICE, "-a", user, "-w", enc],
             capture_output=True, text=True,
         )
         if r.returncode != 0:
-            raise CredentialError(f"security add-generic-password failed: {r.stderr.strip()}")
+            raise CredentialError(f"security add-generic-password failed (exit {r.returncode})")
 
 
 class SecretServiceBackend(Backend):
