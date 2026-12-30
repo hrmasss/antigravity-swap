@@ -15,6 +15,8 @@ that this endpoint does not report; ``aswap exec`` catches that one when it happ
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -80,6 +82,53 @@ def fetch(token: str, project: str | None = None) -> dict:
                 last = UsageError("network", f"{host}: {e}")
                 break
     raise last or UsageError("network", "no host answered")
+
+
+def fetch_active(cmd: list[str], gdir) -> dict:
+    """Read the active login's quota using agy's supported JSON command."""
+    from antigravity_swap.agy import dir_args
+
+    try:
+        result = subprocess.run(cmd + dir_args(gdir) + ["usage", "--json"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise UsageError("unavailable", "agy usage could not be run") from e
+    if result.returncode != 0:
+        raise UsageError("unavailable", "agy usage failed")
+    try:
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict) or data.get("status") != "SUCCESS" or not isinstance(data.get("response"), str):
+            raise ValueError
+        groups = {}
+        seen = set()
+        names = {"Gemini Models": "gemini", "Claude and GPT models": "3p"}
+        windows_ = {"Five Hour Limit Remaining": "5h", "Weekly Limit Remaining": "weekly"}
+        for line in data["response"].splitlines():
+            fields = line.split("\t")
+            if len(fields) < 2 or fields[0] not in names or fields[1] not in windows_:
+                continue
+            if len(fields) != 4:
+                raise ValueError
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)%", fields[2].strip())
+            if not match or not 0 <= float(match.group(1)) <= 100:
+                raise ValueError
+            reset = fields[3].strip()
+            if reset and parse_rfc3339(reset) is None:
+                raise ValueError
+            window = windows_[fields[1]]
+            bucket_id = f"{names[fields[0]]}-{window}"
+            if bucket_id in seen:
+                raise ValueError
+            seen.add(bucket_id)
+            groups.setdefault(fields[0], []).append({"bucket_id": bucket_id, "window": window,
+                "remaining_fraction": float(match.group(1)) / 100, "reset_time": reset})
+        if not groups:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise UsageError("invalid", "invalid agy usage response") from None
+    return {"ts": time.time(), "groups": [
+        {"display_name": name, "buckets": buckets} for name, buckets in groups.items()]}
 
 
 def normalize(resp: dict) -> list[dict]:
