@@ -243,6 +243,7 @@ def test_auto_once_switches(env, monkeypatch):
     readings = {"at-a@x.io": reading(g5=97), "renewed-a@x.io": reading(g5=97),
                 "at-b@x.io": reading(g5=5), "renewed-b@x.io": reading(g5=5)}
     monkeypatch.setattr(manager, "fetch", lambda tok, project=None: readings[tok])
+    monkeypatch.setattr(manager, "fetch_active", lambda cmd, gdir: readings["at-a@x.io"])
     t = auto.tick(mgr, auto.Policy())
     assert t.outcome == auto.Outcome.SWITCHED
     assert env.backend.read().identity().email == "b@x.io"

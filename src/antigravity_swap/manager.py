@@ -11,7 +11,7 @@ from antigravity_swap.credentials import Backend, Credential, CredentialError, F
 from antigravity_swap.fsutil import locked, read_json, write_json
 from antigravity_swap.settings import Settings
 from antigravity_swap.store import Account, Registry, StoreError, capture, load_cred, save_cred, usage_path
-from antigravity_swap.usage import UsageError, binding_used, fetch, weekly_reset
+from antigravity_swap.usage import UsageError, binding_used, fetch, fetch_active, weekly_reset
 
 EXHAUSTED = 99.5
 
@@ -195,7 +195,9 @@ class Manager:
         if not force and age is not None and age < max_age and rec.get("status") == "ok":
             return rec
         is_active = active is not None and active.slot == acct.slot
-        cred, renewed = self._usage_cred(acct, is_active)
+        if is_active:
+            return self._refresh_active_usage(acct, rec)
+        cred, renewed = self._freshest(acct), False
         status, err = "ok", None
         reading = None
         for attempt in range(2):
@@ -226,13 +228,31 @@ class Manager:
         write_json(usage_path(acct.slot), new, private=True)
         return new
 
-    def _usage_cred(self, acct: Account, is_active: bool) -> tuple[Credential | None, bool]:
-        if is_active:
+    def _refresh_active_usage(self, acct: Account, rec: dict) -> dict:
+        def matches() -> bool:
             cred = self.current_login()
-            if cred is not None:
-                capture(acct.slot, cred)
-                return cred, False
-        return self._freshest(acct), False
+            return cred is not None and cred.identity().matches(acct.email, acct.sub)
+
+        reading = None
+        status, err = "unavailable", "account_mismatch"
+        if matches():
+            try:
+                reading = fetch_active(self.agy_cmd(), self.gdir)
+                status, err = "ok", None
+            except agy.AgyNotFound:
+                err = "agy not found"
+            except UsageError as e:
+                err = e.kind
+            if not matches():
+                reading, status, err = None, "unavailable", "account_mismatch"
+            elif reading is not None:
+                project = (rec.get("reading") or {}).get("project")
+                if project:
+                    reading["project"] = project
+        new = {"status": status, "error": err, "checked_at": time.time(),
+               "reading": reading or rec.get("reading")}
+        write_json(usage_path(acct.slot), new, private=True)
+        return new
 
     def _renew(self, reg: Registry, acct: Account, is_active: bool):
         """Renew one account's access token with ``agy models``. Returns (cred, renewed, failure)."""
